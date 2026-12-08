@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>TrendFX Studio — Efek Gestur Ala iPhone &amp; TikTok</title>
+  <meta name="description" content="Efek kamera gestur tangan real-time ala iPhone FaceTime Reactions &amp; tren TikTok langsung di browser dengan musik." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body data-effect="none" data-orientation="portrait">
+  <!-- Dynamic Ambient Glow Background -->
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+  </div>
+
+  <!-- Top Navigation Bar -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">
+        <span>✨</span>
+      </div>
+      <div class="brand-text">
+        <h1>TrendFX <span class="badge-pro">STUDIO</span></h1>
+        <p>Efek Gestur Ala iPhone &amp; TikTok</p>
+      </div>
+    </div>
+
+    <div class="topbar-controls">
+      <!-- Portrait / Landscape Switcher -->
+      <div class="segmented" role="group" aria-label="Orientasi Kamera">
+        <button id="btnPortrait" class="seg-btn active" type="button" title="Mode Portrait 9:16 (TikTok)">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/></svg>
+          <span>Portrait 9:16</span>
+        </button>
+        <button id="btnLandscape" class="seg-btn" type="button" title="Mode Landscape 16:9">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2.5"/></svg>
+          <span>Landscape 16:9</span>
+        </button>
+      </div>
+
+      <!-- Camera Selector -->
+      <div class="cam-select-wrap" title="Pilih perangkat kamera (Laptop / DroidCam / HP)">
+        <select id="cameraSelect" class="cam-select" aria-label="Pilih Kamera">
+          <option value="">Kamera Default</option>
+        </select>
+      </div>
+
+      <!-- Live Status Pill -->
+      <div id="statusPill" class="status-pill">
+        <span class="dot"></span>
+        <span id="statusText">Siap</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Studio Workspace -->
+  <main class="studio">
+    <!-- Camera Stage -->
+    <section class="stage-section">
+      <div id="stageFrame" class="stage-frame portrait">
+        <video id="webcam" playsinline muted autoplay class="hidden-video"></video>
+        <canvas id="outputCanvas" width="540" height="960"></canvas>
+
+        <!-- Hold Gesture Progress Bar -->
+        <div id="holdBar" class="hold-bar"><div id="holdFill" class="hold-fill"></div></div>
+
+        <!-- Floating Top Overlay inside Camera -->
+        <div id="camTopHud" class="cam-top-hud hidden">
+          <div class="hud-chip">
+            <span id="fpsLabel">0 FPS</span>
+            <span class="sep">•</span>
+            <span id="orientLabel">9:16</span>
+          </div>
+          <div id="recBadge" class="rec-badge hidden">
+            <span class="rec-dot"></span>
+            <span id="recTimer">00:00</span>
+          </div>
+        </div>
+
+        <!-- Floating Bottom Active Effect Pill inside Camera -->
+        <div id="camBottomHud" class="cam-bottom-hud hidden">
+          <div id="activeEffectPill" class="effect-pill">
+            <span id="activeEffectEmoji">🙌</span>
+            <span id="activeEffectText">Tunjukkan gestur 2 tangan</span>
+          </div>
+        </div>
+
+        <!-- Start / Welcome Overlay -->
+        <div id="startOverlay" class="start-overlay">
+          <div class="start-card">
+            <div class="start-glow-icon">
+              <div class="ring-pulse"></div>
+              <span class="icon-main">🎬</span>
+            </div>
+            <h2>Efek Gestur Ala iPhone</h2>
+            <p class="start-desc">
+              Aktifkan kamera &amp; musik tren otomatis, lalu gerakkan <strong>2 tangan</strong> untuk memicu efek Hujan, Love 3D, hingga Laser Disko di belakang tubuhmu!
+            </p>
+
+            <div class="mini-gestures">
+              <span>👎👎 Hujan</span>
+              <span>🫶 Love 3D</span>
+              <span>🤘🤘 Laser</span>
+              <span>👍👍 Kembang Api</span>
+              <span>✌️✌️ Konfeti</span>
+            </div>
+
+            <button id="btnStart" class="btn-start" type="button">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              <span>Mulai Kamera &amp; Musik</span>
+            </button>
+
+            <p id="loadingStatus" class="loading-status hidden">
+              <span class="spinner"></span>
+              <span id="loadingText">Memuat model AI MediaPipe...</span>
+            </p>
+            <p id="errorBox" class="error-box hidden"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Studio Control Panel -->
+    <aside class="control-panel">
+      <!-- Music Player Card -->
+      <div class="glass-card music-card">
+        <div class="card-header">
+          <span class="card-title">🎵 Musik Latar (Referensi)</span>
+          <div id="eqBars" class="eq-bars paused" aria-hidden="true">
+            <i></i><i></i><i></i><i></i>
+          </div>
+        </div>
+
+        <div class="music-row">
+          <div class="music-info">
+            <strong id="musicTitle">Sound Trend Efek TikTok</strong>
+            <span id="musicTime">00:00 / 00:16</span>
+          </div>
+          <div class="music-actions">
+            <button id="btnMusicRestart" class="icon-btn" type="button" title="Ulang dari awal">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+            </button>
+            <button id="btnMusicToggle" class="icon-btn primary" type="button" title="Putar / Jeda Musik">
+              <svg id="iconPlay" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              <svg id="iconPause" class="hidden" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="volume-row">
+          <span class="vol-label">🔊</span>
+          <input id="volumeSlider" type="range" min="0" max="1" step="0.02" value="0.85" aria-label="Volume Musik" />
+          <label class="loop-toggle" title="Putar musik berulang">
+            <input id="chkLoop" type="checkbox" checked />
+            <span>Loop</span>
+          </label>
+        </div>
+
+        <audio id="bgmAudio" src="./audio/bgm.mp3" loop preload="auto" crossorigin="anonymous"></audio>
+      </div>
+
+      <!-- Actions & Camera Settings Card -->
+      <div class="glass-card actions-card">
+        <div class="card-header">
+          <span class="card-title">🎥 Kontrol Studio</span>
+          <button id="btnStopCamera" class="text-btn hidden" type="button">Matikan Kamera</button>
+        </div>
+
+        <button id="btnRecord" class="btn-record" type="button" disabled>
+          <span class="btn-rec-dot"></span>
+          <span id="btnRecordLabel">Rekam Video + Musik</span>
+        </button>
+
+        <div class="toggles-grid">
+          <button id="btnMirror" class="toggle-chip active" type="button">
+            <span>🪞 Mirror</span>
+          </button>
+          <button id="btnSkeleton" class="toggle-chip" type="button">
+            <span>🦴 Skeleton</span>
+          </button>
+          <button id="btnBehindLaser" class="toggle-chip active" type="button" title="Sinar laser tampil di belakang tubuh">
+            <span>🪩 Laser Belakang</span>
+          </button>
+          <button id="btnHud" class="toggle-chip active" type="button">
+            <span>💬 Tampilkan HUD</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Gestures Guide & Quick Preview Card -->
+      <div class="glass-card gestures-card">
+        <div class="card-header">
+          <span class="card-title">🙌 Gestur 2 Tangan (Klik untuk Tes)</span>
+          <button id="btnClearEffect" class="text-btn" type="button">Reset</button>
+        </div>
+
+        <div class="gesture-list">
+          <button class="gesture-item" data-effect="rain" type="button">
+            <span class="g-emoji">🌧️</span>
+            <div class="g-meta">
+              <strong>Hujan Badai</strong>
+              <span>2 Jempol ke Bawah</span>
+            </div>
+            <kbd>1</kbd>
+          </button>
+
+          <button class="gesture-item" data-effect="love" type="button">
+            <span class="g-emoji">❤️</span>
+            <div class="g-meta">
+              <strong>Love 3D Glossy</strong>
+              <span>Tangan Bentuk Love</span>
+            </div>
+            <kbd>2</kbd>
+          </button>
+
+          <button class="gesture-item" data-effect="laser" type="button">
+            <span class="g-emoji">🪩</span>
+            <div class="g-meta">
+              <strong>Laser Disko</strong>
+              <span>2 Tangan Rock • Belakang Orang</span>
+            </div>
+            <kbd>3</kbd>
+          </button>
+
+          <button class="gesture-item" data-effect="fireworks" type="button">
+            <span class="g-emoji">🎆</span>
+            <div class="g-meta">
+              <strong>Kembang Api</strong>
+              <span>2 Jempol ke Atas (Bonus)</span>
+            </div>
+            <kbd>4</kbd>
+          </button>
+
+          <button class="gesture-item" data-effect="confetti" type="button">
+            <span class="g-emoji">🎉</span>
+            <div class="g-meta">
+              <strong>Konfeti 3D</strong>
+              <span>2 Tangan Peace (Bonus)</span>
+            </div>
+            <kbd>5</kbd>
+          </button>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
