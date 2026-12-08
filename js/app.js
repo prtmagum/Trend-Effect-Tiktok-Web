@@ -92,12 +92,11 @@ const state = {
   imageSegmenter: null,
   modelsReady: false,
 
-  // Audio graph for speaker + MediaRecorder muxing
+  // Music & Recording state
+  wantMusicPlaying: false,
   audioCtx: null,
-  audioDest: null,
-  audioSourceConnected: false,
-
-  // Recording
+  audioBuffer: null,
+  recAudioSource: null,
   recorder: null,
   recordedChunks: [],
   recStartMs: 0,
@@ -164,43 +163,88 @@ function setLoading(visible, text = '') {
 }
 
 /* ==========================================================================
-   Music Player & Web Audio Graph (plays automatically on Start click!)
+   Music Player (Native <audio> playback — 100% reliable on Android & iOS!)
    ========================================================================== */
-function ensureAudioGraph() {
-  if (state.audioSourceConnected) return;
-  try {
-    const AudioContextCls = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextCls) return;
-    state.audioCtx = new AudioContextCls();
-    const src = state.audioCtx.createMediaElementSource(els.bgmAudio);
-    state.audioDest = state.audioCtx.createMediaStreamDestination();
-    src.connect(state.audioCtx.destination);
-    src.connect(state.audioDest);
-    state.audioSourceConnected = true;
-  } catch (err) {
-    console.warn('[Audio] Web Audio graph fallback:', err);
+function playMusic(restart = false) {
+  state.wantMusicPlaying = true;
+  if (restart) {
+    try {
+      els.bgmAudio.currentTime = 0;
+    } catch {
+      // Ignore if metadata not loaded yet
+    }
   }
-}
-
-async function playMusic(restart = false) {
-  ensureAudioGraph();
-  if (state.audioCtx && state.audioCtx.state === 'suspended') {
-    await state.audioCtx.resume().catch(() => {});
-  }
-  if (restart) els.bgmAudio.currentTime = 0;
+  els.bgmAudio.muted = false;
   els.bgmAudio.volume = parseFloat(els.volumeSlider.value);
   els.bgmAudio.loop = els.chkLoop.checked;
-  try {
-    await els.bgmAudio.play();
-  } catch (err) {
-    console.warn('[Audio] Autoplay blocked:', err);
+
+  // Call .play() synchronously inside user gesture (no await before play!)
+  const playPromise = els.bgmAudio.play();
+  if (playPromise && typeof playPromise.then === 'function') {
+    playPromise
+      .then(() => {
+        updateMusicUI();
+      })
+      .catch((err) => {
+        console.warn('[Audio] Playback blocked or interrupted:', err);
+        updateMusicUI();
+      });
+  } else {
+    updateMusicUI();
   }
-  updateMusicUI();
 }
 
 function pauseMusic() {
+  state.wantMusicPlaying = false;
   els.bgmAudio.pause();
   updateMusicUI();
+}
+
+async function getRecordingAudioStream() {
+  // 1. Chrome (Desktop & Android): captureStream() taps <audio> without muting speakers
+  if (typeof els.bgmAudio.captureStream === 'function') {
+    try {
+      const s = els.bgmAudio.captureStream();
+      if (s && s.getAudioTracks().length > 0) return { stream: s, cleanup: () => {} };
+    } catch (err) {
+      console.warn('[Audio] captureStream fallback:', err);
+    }
+  }
+
+  // 2. Fallback (Safari / Firefox): decode MP3 into a separate Web Audio buffer ONLY for recorder
+  try {
+    const AudioContextCls = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextCls) return { stream: null, cleanup: () => {} };
+    if (!state.audioCtx) state.audioCtx = new AudioContextCls();
+    if (state.audioCtx.state === 'suspended') await state.audioCtx.resume();
+    if (!state.audioBuffer) {
+      const resp = await fetch('./audio/bgm.mp3');
+      const arr = await resp.arrayBuffer();
+      state.audioBuffer = await state.audioCtx.decodeAudioData(arr);
+    }
+    const dest = state.audioCtx.createMediaStreamDestination();
+    const src = state.audioCtx.createBufferSource();
+    src.buffer = state.audioBuffer;
+    src.loop = els.chkLoop.checked;
+    const gain = state.audioCtx.createGain();
+    gain.gain.value = els.bgmAudio.paused ? 0 : parseFloat(els.volumeSlider.value);
+    src.connect(gain);
+    gain.connect(dest);
+    const offset = state.audioBuffer.duration > 0
+      ? (els.bgmAudio.currentTime % state.audioBuffer.duration)
+      : 0;
+    src.start(0, offset);
+    return {
+      stream: dest.stream,
+      cleanup: () => {
+        try { src.stop(); } catch {}
+        try { src.disconnect(); } catch {}
+      },
+    };
+  } catch (err) {
+    console.warn('[Audio] Recorder audio fallback failed:', err);
+    return { stream: null, cleanup: () => {} };
+  }
 }
 
 function updateMusicUI() {
@@ -565,7 +609,14 @@ async function startStudio() {
   try {
     setLoading(true, 'Meminta izin kamera...');
     await startCameraStream(els.cameraSelect.value);
+    // On Android, opening the camera hardware can briefly interrupt <audio>; ensure it keeps playing
+    if (state.wantMusicPlaying && els.bgmAudio.paused) {
+      els.bgmAudio.play().catch(() => {});
+    }
     await initModels();
+    if (state.wantMusicPlaying && els.bgmAudio.paused) {
+      els.bgmAudio.play().catch(() => {});
+    }
 
     state.running = true;
     state.lastFrameTime = 0;
@@ -619,14 +670,15 @@ function updateHudVisibility() {
 /* ==========================================================================
    Video Recording (Canvas + Background Music Combined!)
    ========================================================================== */
-function startRecording() {
+async function startRecording() {
   if (!state.running || state.recorder) return;
-  ensureAudioGraph();
 
   const videoStream = els.canvas.captureStream(30);
   const tracks = [...videoStream.getVideoTracks()];
-  if (state.audioDest?.stream) {
-    tracks.push(...state.audioDest.stream.getAudioTracks());
+  const audioBundle = await getRecordingAudioStream();
+  state.recAudioSource = audioBundle.cleanup;
+  if (audioBundle.stream) {
+    tracks.push(...audioBundle.stream.getAudioTracks());
   }
   const combined = new MediaStream(tracks);
 
@@ -644,6 +696,10 @@ function startRecording() {
     if (e.data && e.data.size > 0) state.recordedChunks.push(e.data);
   };
   state.recorder.onstop = () => {
+    if (state.recAudioSource) {
+      state.recAudioSource();
+      state.recAudioSource = null;
+    }
     const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
     const blob = new Blob(state.recordedChunks, { type: mimeType || 'video/webm' });
     const url = URL.createObjectURL(blob);
